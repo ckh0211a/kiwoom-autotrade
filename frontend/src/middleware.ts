@@ -10,6 +10,10 @@ const AUTH_ROUTES = [
   "/strategy",
   "/strategy-config",
   "/decisions",
+  "/guide",
+  "/roadmap",
+  "/backtest",
+  "/paper",
 ];
 const PUBLIC_ROUTES = ["/login", "/register"];
 
@@ -75,6 +79,10 @@ export const config = {
     "/strategy-config/:path*",
     "/decisions",
     "/decisions/:path*",
+    "/guide/:path*",
+    "/roadmap/:path*",
+    "/backtest/:path*",
+    "/paper/:path*",
     "/login",
     "/register",
   ],

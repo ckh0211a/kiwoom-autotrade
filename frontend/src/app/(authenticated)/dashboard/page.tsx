@@ -1,19 +1,27 @@
 "use client";
 
 import { useMemo } from "react";
+import Link from "next/link";
 import { useRealtime, type TickData } from "@/hooks/use-realtime";
 import { useBalance } from "@/hooks/queries/use-balance";
-import { ApiClientError } from "@/lib/api";
-import { formatKRW, formatNumber, formatSignedKRW, formatSignedPercent } from "@/lib/format";
-import { ErrorState } from "@/components/error-state";
-import type { AccountBalance } from "@/types/api";
+import { useTradingStatus } from "@/hooks/queries/use-trading-status";
+import { useKillSwitchStatus } from "@/hooks/queries/use-kill-switch-status";
+import { useStrategyCurrent } from "@/hooks/queries/use-strategy-current";
+import { useTradeHistory } from "@/hooks/queries/use-trade-history";
+import { resolveBrokerErrorType } from "@/lib/errors";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  formatDate,
+  formatKRW,
+  formatNumber,
+  formatRebalanceDate,
+  formatSignedKRW,
+  formatSignedPercent,
+} from "@/lib/format";
+import { ErrorState } from "@/components/error-state";
+import { PageHero } from "@/components/colorful/page-hero";
+import { StatTile, type Tone } from "@/components/colorful/stat-tile";
+import type { AccountBalance } from "@/types/api";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -23,8 +31,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Separator } from "@/components/ui/separator";
 import {
   Empty,
   EmptyDescription,
@@ -38,154 +46,226 @@ import {
   CircleDollarSign,
   Percent,
   Package,
+  LayoutDashboard,
+  Bot,
+  ShieldCheck,
+  Rocket,
+  CalendarClock,
+  FlaskConical,
+  Gamepad2,
+  Map,
+  ArrowRight,
+  Sparkles,
+  History,
 } from "lucide-react";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import { cn } from "@/lib/utils";
 
-/* ── Section Cards (dashboard-01 패턴) ── */
-function SectionCards({ balance }: { balance: AccountBalance }) {
-  const hasHoldings = balance.holdings.length > 0;
+function pnlClass(v: number): string {
+  if (v > 0) return "text-red-600 dark:text-red-400";
+  if (v < 0) return "text-blue-600 dark:text-blue-400";
+  return "text-muted-foreground";
+}
 
-  const profitColor = !hasHoldings
-    ? "text-muted-foreground"
-    : balance.total_profit > 0
-      ? "text-red-600 dark:text-red-400"
-      : balance.total_profit < 0
-        ? "text-blue-600 dark:text-blue-400"
-        : "text-muted-foreground";
+const BOT_STATUS: Record<string, { label: string; tone: Tone }> = {
+  idle: { label: "대기 중", tone: "slate" },
+  starting: { label: "시작 중", tone: "amber" },
+  running: { label: "실행 중", tone: "emerald" },
+  stopping: { label: "정지 중", tone: "amber" },
+  crashed: { label: "비정상 종료", tone: "red" },
+  waiting_next: { label: "다음 실행 대기", tone: "cyan" },
+};
 
-  const profitBg = !hasHoldings
-    ? ""
-    : balance.total_profit > 0
-      ? "from-red-50/50 dark:from-red-950/20"
-      : balance.total_profit < 0
-        ? "from-blue-50/50 dark:from-blue-950/20"
-        : "";
+const KILL_STATUS: Record<string, { label: string; tone: Tone; hint: string }> = {
+  normal: { label: "정상", tone: "emerald", hint: "주문 가능 상태" },
+  soft_stopped: { label: "소프트 정지", tone: "amber", hint: "신규 주문만 차단" },
+  hard_stopped: { label: "하드 정지", tone: "red", hint: "모든 주문 차단" },
+};
+
+const STRATEGY_LABEL: Record<string, string> = {
+  none: "없음",
+  cross_momentum: "크로스 모멘텀",
+  short_swing: "단기 스윙",
+  multi_regime: "멀티 레짐",
+};
+
+/* ── 시스템 상태 ── */
+function SystemStatusRow() {
+  const bot = useTradingStatus();
+  const kill = useKillSwitchStatus();
+  const strategy = useStrategyCurrent();
+
+  const botInfo = bot.data ? BOT_STATUS[bot.data.status] : undefined;
+  const killInfo = kill.data ? KILL_STATUS[kill.data.status] : undefined;
+  const nextRebalance = strategy.data?.cross_momentum?.next_rebalance_kst;
+
+  const unknown = (loading: boolean) => (loading ? "확인 중…" : "확인 불가");
 
   return (
-    <div className="grid gap-4 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
-      {/* 총 평가금액 */}
-      <Card className="@container/card">
-        <CardHeader className="relative pb-0">
-          <CardDescription className="flex items-center gap-1.5">
-            <Wallet className="size-3.5" />
-            총 평가금액
-          </CardDescription>
-          <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-            ₩{formatKRW(balance.total_eval)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="pt-2">
-          <div className="text-xs text-muted-foreground">
-            예수금 + 평가금액 합산
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* 주문가능금액 */}
-      <Card className="@container/card">
-        <CardHeader className="relative pb-0">
-          <CardDescription className="flex items-center gap-1.5">
-            <PiggyBank className="size-3.5" />
-            주문가능금액
-          </CardDescription>
-          <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-            ₩{formatKRW(balance.available_cash)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="pt-2">
-          <div className="text-xs text-muted-foreground">
-            예수금 ₩{formatKRW(balance.deposit)}
-            {balance.deposit < 0 && " (정산 중)"}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* 평가손익 */}
-      <Card className={`@container/card bg-gradient-to-b ${profitBg}`}>
-        <CardHeader className="relative pb-0">
-          <CardDescription className="flex items-center gap-1.5">
-            <CircleDollarSign className="size-3.5" />
-            평가손익
-          </CardDescription>
-          <CardTitle
-            className={`text-2xl font-semibold tabular-nums @[250px]/card:text-3xl ${profitColor}`}
-          >
-            {hasHoldings ? formatSignedKRW(balance.total_profit) : "—"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="pt-2">
-          <div className="text-xs text-muted-foreground">
-            {hasHoldings ? "전일 대비" : "보유종목 없음"}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* 수익률 */}
-      <Card className={`@container/card bg-gradient-to-b ${profitBg}`}>
-        <CardHeader className="relative pb-0">
-          <CardDescription className="flex items-center gap-1.5">
-            <Percent className="size-3.5" />
-            수익률
-          </CardDescription>
-          <CardTitle
-            className={`text-2xl font-semibold tabular-nums @[250px]/card:text-3xl ${profitColor}`}
-          >
-            {hasHoldings
-              ? formatSignedPercent(balance.total_profit_pct)
-              : "—"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="pt-2">
-          <div className="text-xs text-muted-foreground">
-            {hasHoldings ? "투자 원금 대비" : "보유종목 없음"}
-          </div>
-        </CardContent>
-      </Card>
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <StatTile
+        icon={Bot}
+        tone={botInfo?.tone ?? "slate"}
+        label="자동매매 봇"
+        value={botInfo?.label ?? unknown(bot.isLoading)}
+        valueClassName="text-xl"
+        hint={bot.data?.pid ? `PID ${bot.data.pid}` : "자동매매 화면에서 시작/정지"}
+      />
+      <StatTile
+        icon={ShieldCheck}
+        tone={killInfo?.tone ?? "slate"}
+        label="킬 스위치"
+        value={killInfo?.label ?? unknown(kill.isLoading)}
+        valueClassName="text-xl"
+        hint={killInfo?.hint}
+      />
+      <StatTile
+        icon={Rocket}
+        tone="violet"
+        label="활성 전략"
+        value={strategy.data ? STRATEGY_LABEL[strategy.data.active_strategy] ?? strategy.data.active_strategy : unknown(strategy.isLoading)}
+        valueClassName="text-xl"
+        hint={
+          strategy.data?.cross_momentum
+            ? `${strategy.data.cross_momentum.universe_size}종목 중 ${strategy.data.cross_momentum.n_positions}개 보유 목표`
+            : undefined
+        }
+      />
+      <StatTile
+        icon={CalendarClock}
+        tone="pink"
+        label="다음 리밸런스"
+        value={nextRebalance ? formatRebalanceDate(nextRebalance).slice(5) : "—"}
+        valueClassName="text-xl"
+        hint={strategy.data?.cross_momentum ? `주기: ${strategy.data.cross_momentum.rebalance_freq}` : undefined}
+      />
     </div>
   );
 }
 
-/* ── Skeleton Loading ── */
-function DashboardSkeleton() {
+/* ── 3단계 여정 바로가기 ── */
+const JOURNEY = [
+  { href: "/backtest", icon: FlaskConical, title: "백테스트 랩", desc: "전략을 과거 데이터로 시험", gradient: "from-cyan-500 to-violet-500" },
+  { href: "/paper", icon: Gamepad2, title: "모의매매 연습장", desc: "차트 리플레이로 가상 매매", gradient: "from-emerald-500 to-cyan-500" },
+  { href: "/roadmap", icon: Map, title: "자동매매 로드맵", desc: "실거래 전 체크리스트", gradient: "from-fuchsia-500 to-amber-500" },
+];
+
+function JourneyStrip() {
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <Skeleton className="h-8 w-32" />
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Card key={i}>
-            <CardHeader className="pb-0">
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="mt-2 h-8 w-36" />
-            </CardHeader>
-            <CardContent className="pt-2">
-              <Skeleton className="h-3 w-28" />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-      <Card>
-        <CardHeader>
-          <Skeleton className="h-6 w-24" />
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-12 w-full" />
-          ))}
-        </CardContent>
-      </Card>
+    <div className="grid gap-3 md:grid-cols-3">
+      {JOURNEY.map((j, i) => (
+        <Link key={j.href} href={j.href} className="group">
+          <div className={cn("relative flex items-center gap-3 overflow-hidden rounded-2xl bg-gradient-to-r p-4 text-white shadow-md transition group-hover:-translate-y-0.5 group-hover:shadow-lg", j.gradient)}>
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/20">
+              <j.icon className="size-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-white/80">STEP {i + 1}</div>
+              <div className="font-bold">{j.title}</div>
+              <div className="truncate text-xs text-white/85">{j.desc}</div>
+            </div>
+            <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
+          </div>
+        </Link>
+      ))}
     </div>
   );
 }
 
-/* ── Holdings Table ── */
-function HoldingsTable({
-  holdings,
-  ticks,
-}: {
-  holdings: AccountBalance["holdings"];
-  ticks: Map<string, TickData>;
-}) {
+/* ── 잔고 ── */
+function BalanceTiles({ balance }: { balance: AccountBalance }) {
+  const has = balance.holdings.length > 0;
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <StatTile icon={Wallet} tone="violet" label="총 평가금액" value={`₩${formatKRW(balance.total_eval)}`} hint="예수금 + 평가금액" />
+      <StatTile
+        icon={PiggyBank}
+        tone="cyan"
+        label="주문가능금액"
+        value={`₩${formatKRW(balance.available_cash)}`}
+        hint={`예수금 ₩${formatKRW(balance.deposit)}${balance.deposit < 0 ? " (정산 중)" : ""}`}
+      />
+      <StatTile
+        icon={CircleDollarSign}
+        tone={!has ? "slate" : balance.total_profit >= 0 ? "red" : "blue"}
+        label="평가손익"
+        value={has ? formatSignedKRW(balance.total_profit) : "—"}
+        valueClassName={has ? pnlClass(balance.total_profit) : undefined}
+        hint={has ? "보유 종목 합계" : "보유종목 없음"}
+      />
+      <StatTile
+        icon={Percent}
+        tone={!has ? "slate" : balance.total_profit_pct >= 0 ? "red" : "blue"}
+        label="수익률"
+        value={has ? formatSignedPercent(balance.total_profit_pct) : "—"}
+        valueClassName={has ? pnlClass(balance.total_profit_pct) : undefined}
+        hint={has ? "투자 원금 대비" : "보유종목 없음"}
+      />
+    </div>
+  );
+}
+
+const PIE_COLORS = ["var(--chart-1)", "var(--chart-4)", "var(--chart-2)", "var(--chart-3)", "var(--chart-5)", "#f97316", "#14b8a6", "#a855f7"];
+
+function AllocationCard({ balance }: { balance: AccountBalance }) {
+  const data = useMemo(() => {
+    const rows = balance.holdings
+      .map((h) => ({ name: h.name, value: h.eval_amount }))
+      .sort((a, b) => b.value - a.value);
+    const top = rows.slice(0, 7);
+    const rest = rows.slice(7).reduce((a, r) => a + r.value, 0);
+    if (rest > 0) top.push({ name: "기타", value: rest });
+    if (balance.available_cash > 0) top.push({ name: "현금", value: balance.available_cash });
+    return top;
+  }, [balance]);
+  const total = data.reduce((a, d) => a + d.value, 0);
+
+  return (
+    <Card className="card-glow gap-2">
+      <CardHeader>
+        <CardTitle className="text-base">자산 구성</CardTitle>
+        <CardDescription>종목별 평가금액 + 주문가능 현금</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {total <= 0 ? (
+          <div className="py-10 text-center text-sm text-muted-foreground">표시할 자산이 없습니다.</div>
+        ) : (
+          <>
+            <ResponsiveContainer width="100%" height={200}>
+              <PieChart>
+                <Pie data={data} dataKey="value" nameKey="name" innerRadius={55} outerRadius={85} paddingAngle={2} stroke="none">
+                  {data.map((d, i) => (
+                    <Cell key={d.name} fill={d.name === "현금" ? "var(--muted-foreground)" : PIE_COLORS[i % PIE_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  contentStyle={{ borderRadius: 12, border: "1px solid var(--border)", background: "var(--popover)", fontSize: 12 }}
+                  formatter={(v: number, n: string) => [`₩${formatKRW(v)} (${((v / total) * 100).toFixed(1)}%)`, n]}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
+              {data.map((d, i) => (
+                <div key={d.name} className="flex items-center gap-1.5 text-xs">
+                  <span
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ background: d.name === "현금" ? "var(--muted-foreground)" : PIE_COLORS[i % PIE_COLORS.length] }}
+                  />
+                  <span className="truncate">{d.name}</span>
+                  <span className="ml-auto text-muted-foreground tabular-nums">{((d.value / total) * 100).toFixed(0)}%</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const AVATAR_COLORS = ["bg-violet-500", "bg-pink-500", "bg-cyan-500", "bg-amber-500", "bg-emerald-500", "bg-fuchsia-500", "bg-sky-500"];
+
+function HoldingsTable({ holdings, ticks }: { holdings: AccountBalance["holdings"]; ticks: Map<string, TickData> }) {
   if (!holdings.length) {
     return (
       <Empty>
@@ -194,9 +274,7 @@ function HoldingsTable({
             <Package />
           </EmptyMedia>
           <EmptyTitle>보유 종목이 없습니다</EmptyTitle>
-          <EmptyDescription>
-            매수 주문을 실행하면 보유 종목이 표시됩니다.
-          </EmptyDescription>
+          <EmptyDescription>매수 주문을 실행하면 보유 종목이 표시됩니다.</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -216,60 +294,32 @@ function HoldingsTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {holdings.map((h) => {
-          const profitColor =
-            h.profit > 0
-              ? "text-red-600 dark:text-red-400"
-              : h.profit < 0
-                ? "text-blue-600 dark:text-blue-400"
-                : "";
+        {holdings.map((h, i) => {
           const liveTick = ticks.get(h.symbol);
           return (
-            <TableRow key={h.symbol} className="group">
+            <TableRow key={h.symbol}>
               <TableCell>
                 <div className="flex items-center gap-3">
-                  <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-xs font-bold">
+                  <div className={cn("flex size-8 items-center justify-center rounded-lg text-xs font-bold text-white", AVATAR_COLORS[i % AVATAR_COLORS.length])}>
                     {h.name.charAt(0)}
                   </div>
                   <div>
                     <div className="font-medium">{h.name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {h.symbol}
-                    </div>
+                    <div className="text-xs text-muted-foreground">{h.symbol}</div>
                   </div>
                 </div>
               </TableCell>
-              <TableCell className="text-right tabular-nums font-medium">
-                {formatNumber(h.quantity)}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">
-                ₩{formatKRW(h.avg_price)}
-              </TableCell>
-              <TableCell className="text-right tabular-nums font-medium">
+              <TableCell className="text-right font-medium tabular-nums">{formatNumber(h.quantity)}</TableCell>
+              <TableCell className="text-right tabular-nums">₩{formatKRW(h.avg_price)}</TableCell>
+              <TableCell className="text-right font-medium tabular-nums">
                 {liveTick ? (
-                  <span
-                    className={
-                      (liveTick.change ?? 0) > 0
-                        ? "text-red-600 dark:text-red-400"
-                        : (liveTick.change ?? 0) < 0
-                          ? "text-blue-600 dark:text-blue-400"
-                          : ""
-                    }
-                  >
-                    ₩{formatKRW(liveTick.price)}
-                  </span>
+                  <span className={pnlClass(liveTick.change ?? 0)}>₩{formatKRW(liveTick.price)}</span>
                 ) : (
                   `₩${formatKRW(h.current_price)}`
                 )}
               </TableCell>
-              <TableCell className="text-right tabular-nums">
-                ₩{formatKRW(h.eval_amount)}
-              </TableCell>
-              <TableCell
-                className={`text-right tabular-nums font-medium ${profitColor}`}
-              >
-                {formatSignedKRW(h.profit)}
-              </TableCell>
+              <TableCell className="text-right tabular-nums">₩{formatKRW(h.eval_amount)}</TableCell>
+              <TableCell className={cn("text-right font-medium tabular-nums", pnlClass(h.profit))}>{formatSignedKRW(h.profit)}</TableCell>
               <TableCell className="text-right">
                 <Badge
                   variant="outline"
@@ -292,86 +342,121 @@ function HoldingsTable({
   );
 }
 
-/** ApiClientError를 대시보드 에러 타입으로 변환 */
-function resolveErrorType(err: unknown): string {
-  if (err instanceof ApiClientError) {
-    if (err.code === "BROKER_RATE_LIMIT") return "rate_limit";
-    if (err.code === "BROKER_AUTH_ERROR") return "broker_auth";
-    if (
-      err.status === 404 ||
-      err.code === "NOT_FOUND" ||
-      err.code === "HTTP_404"
-    )
-      return "no_credentials";
-  }
-  return "unknown";
+function RecentTrades() {
+  const { data, isLoading } = useTradeHistory();
+  const rows = (data ?? []).slice(0, 6);
+  return (
+    <Card className="card-glow gap-2">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <History className="size-4 text-pink-500" /> 최근 매매
+        </CardTitle>
+        <CardDescription>봇이 남긴 최근 주문·체결 기록</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {isLoading ? (
+          Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)
+        ) : rows.length === 0 ? (
+          <div className="py-6 text-center text-sm text-muted-foreground">아직 매매 기록이 없습니다.</div>
+        ) : (
+          rows.map((t) => {
+            const isBuy = t.side.toLowerCase().includes("buy") || t.side === "매수";
+            return (
+              <div key={t.id} className="flex items-center gap-3 rounded-xl border p-2.5">
+                <Badge className={isBuy ? "bg-red-500 text-white" : "bg-blue-500 text-white"}>{isBuy ? "매수" : "매도"}</Badge>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium tabular-nums">
+                    {t.symbol} · {formatNumber(t.filled_quantity || t.quantity)}주
+                  </div>
+                  <div className="truncate text-xs text-muted-foreground">{formatDate(t.created_at)} · {t.event_type}</div>
+                </div>
+                {t.is_mock && <Badge variant="outline" className="text-[10px]">모의</Badge>}
+              </div>
+            );
+          })
+        )}
+        <Button asChild variant="ghost" size="sm" className="w-full">
+          <Link href="/bot">전체 보기 <ArrowRight className="size-3.5" /></Link>
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function BalanceSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-28 rounded-2xl" />
+        ))}
+      </div>
+      <Skeleton className="h-64 w-full rounded-2xl" />
+    </div>
+  );
 }
 
 /* ── Main Page ── */
 export default function DashboardPage() {
   const { data: balance, isLoading, error } = useBalance();
-  const holdingSymbols = useMemo(
-    () => balance?.holdings.map((h) => h.symbol) ?? [],
-    [balance],
-  );
+  const holdingSymbols = useMemo(() => balance?.holdings.map((h) => h.symbol) ?? [], [balance]);
   const { ticks, isConnected } = useRealtime(holdingSymbols);
 
-  if (isLoading) return <DashboardSkeleton />;
-
   return (
-    <div className="@container/main flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">대시보드</h1>
-          <p className="text-sm text-muted-foreground">
-            계좌 현황 및 보유종목을 확인합니다.
-          </p>
-        </div>
-        <Badge variant="outline" className="text-xs">
-          모의투자
-        </Badge>
-      </div>
+    <div className="flex flex-1 flex-col gap-6">
+      <PageHero
+        icon={LayoutDashboard}
+        eyebrow="Kiwoom AutoTrade"
+        title="대시보드"
+        description="계좌, 봇, 전략 상태를 한눈에. 처음이라면 시작 가이드부터 보세요."
+      >
+        <Button asChild variant="secondary">
+          <Link href="/guide">
+            <Sparkles className="size-4" /> 시작 가이드
+          </Link>
+        </Button>
+      </PageHero>
 
-      <Separator />
+      <SystemStatusRow />
+      <JourneyStrip />
 
-      {error ? (
-        <ErrorState error={resolveErrorType(error)} />
+      {isLoading ? (
+        <BalanceSkeleton />
+      ) : error ? (
+        <ErrorState error={resolveBrokerErrorType(error)} />
       ) : balance ? (
         <>
-          <SectionCards balance={balance} />
-
-          <Card className="overflow-hidden">
-            <CardHeader className="border-b bg-muted/30">
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="text-lg">보유 종목</CardTitle>
-                  <CardDescription>
-                    {balance.holdings.length > 0
-                      ? `${balance.holdings.length}개 종목 보유 중`
-                      : "보유 종목 없음"}
-                  </CardDescription>
-                </div>
-                <div className="flex items-center gap-2">
+          <BalanceTiles balance={balance} />
+          <div className="grid gap-6 lg:grid-cols-3">
+            <Card className="card-glow gap-0 overflow-hidden pb-0 lg:col-span-2">
+              <CardHeader className="border-b pb-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">보유 종목</CardTitle>
+                    <CardDescription>
+                      {balance.holdings.length > 0 ? `${balance.holdings.length}개 종목 보유 중` : "보유 종목 없음"}
+                    </CardDescription>
+                  </div>
                   {isConnected && (
-                    <div className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
-                      <span className="size-1.5 animate-pulse rounded-full bg-green-500" />
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                      <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
                       실시간
                     </div>
                   )}
-                  {balance.holdings.length > 0 && (
-                    <Badge variant="secondary">
-                      {balance.holdings.length}종목
-                    </Badge>
-                  )}
                 </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <HoldingsTable holdings={balance.holdings} ticks={ticks} />
-            </CardContent>
-          </Card>
+              </CardHeader>
+              <CardContent className="p-0">
+                <HoldingsTable holdings={balance.holdings} ticks={ticks} />
+              </CardContent>
+            </Card>
+            <div className="space-y-6">
+              <AllocationCard balance={balance} />
+            </div>
+          </div>
         </>
       ) : null}
+
+      <RecentTrades />
     </div>
   );
 }

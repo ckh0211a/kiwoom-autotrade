@@ -66,6 +66,8 @@ export const QUERY_KEYS = {
   STRATEGY_SUGGESTIONS: ["strategy-suggestions"] as const,
   KILL_SWITCH_STATUS: ["kill-switch-status"] as const,
   DAILY_CHART: (symbol: string) => ["daily-chart", symbol] as const,
+  DAILY_CHART_RANGE: (symbol: string, days: number) =>
+    ["daily-chart", symbol, days] as const,
   TRADING_STATUS: ["trading-status"] as const,
   TRADING_LOGS: ["trading-logs"] as const,
   TRADE_HISTORY: ["trade-history"] as const,
