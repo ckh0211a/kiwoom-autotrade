@@ -45,9 +45,10 @@ function RegisterForm() {
   };
 
   return (
-    <Card className="w-full max-w-md">
+    <Card className="card-glow w-full max-w-md overflow-hidden pt-0">
+      <div className="bg-brand h-2" />
       <CardHeader>
-        <CardTitle className="text-2xl">회원가입</CardTitle>
+        <CardTitle className="text-brand text-2xl font-extrabold">회원가입</CardTitle>
         <CardDescription>초대 코드가 필요합니다</CardDescription>
       </CardHeader>
       <form onSubmit={handleSubmit}>
@@ -115,7 +116,7 @@ function RegisterForm() {
 
 export default function RegisterPage() {
   return (
-    <div className="flex min-h-screen items-center justify-center">
+    <div className="bg-mesh flex min-h-screen items-center justify-center p-4">
       <Suspense>
         <RegisterForm />
       </Suspense>

@@ -13,3 +13,17 @@ export const ERROR_MESSAGES: Record<string, string> = {
 export function getErrorMessage(code: string, fallback?: string): string {
   return ERROR_MESSAGES[code] ?? fallback ?? ERROR_MESSAGES.UNKNOWN;
 }
+
+/**
+ * 브로커 조회 에러를 `ErrorState` 타입 문자열로 변환한다.
+ * (no_credentials / rate_limit / broker_auth / unknown)
+ */
+export function resolveBrokerErrorType(err: unknown): string {
+  if (err && typeof err === "object" && "status" in err && "code" in err) {
+    const { status, code } = err as { status: number; code: string };
+    if (code === "BROKER_RATE_LIMIT") return "rate_limit";
+    if (code === "BROKER_AUTH_ERROR") return "broker_auth";
+    if (status === 404 || code === "NOT_FOUND" || code === "HTTP_404") return "no_credentials";
+  }
+  return "unknown";
+}

@@ -6,6 +6,8 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { useAuth } from "@/hooks/use-auth";
 import { Spinner } from "@/components/ui/spinner";
+import { ThemeToggle } from "@/components/colorful/theme-toggle";
+import { TradingModeBadge } from "@/components/colorful/trading-mode-badge";
 
 export default function AuthenticatedLayout({
   children,
@@ -33,14 +35,16 @@ export default function AuthenticatedLayout({
   return (
     <SidebarProvider>
       <AppSidebar />
-      <main className="flex-1">
-        <header className="flex h-14 items-center gap-4 border-b px-6">
+      <main className="bg-mesh min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/70 px-4 backdrop-blur-md md:px-6">
           <SidebarTrigger />
-          <div className="ml-auto text-sm text-muted-foreground">
-            {user.email}
+          <TradingModeBadge />
+          <div className="ml-auto flex items-center gap-2">
+            <span className="hidden text-sm text-muted-foreground sm:inline">{user.email}</span>
+            <ThemeToggle />
           </div>
         </header>
-        <div className="p-6">{children}</div>
+        <div className="mx-auto max-w-7xl p-4 md:p-6">{children}</div>
       </main>
     </SidebarProvider>
   );
