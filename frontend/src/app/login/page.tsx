@@ -38,10 +38,11 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center">
-      <Card className="w-full max-w-md">
+    <div className="bg-mesh flex min-h-screen items-center justify-center p-4">
+      <Card className="card-glow w-full max-w-md overflow-hidden pt-0">
+      <div className="bg-brand h-2" />
         <CardHeader>
-          <CardTitle className="text-2xl">로그인</CardTitle>
+          <CardTitle className="text-brand text-2xl font-extrabold">로그인</CardTitle>
           <CardDescription>키움 자동매매 시스템</CardDescription>
         </CardHeader>
         <form onSubmit={handleSubmit}>
